@@ -1,0 +1,5 @@
+guest_id,name,family_id,rsvp,guest_type,guardian_id,accessibility_requirement,friend_group,keep_apart_group,seating_preference
+G001,Synthetic Duplicate,F01,confirmed,adult,,false,,,
+G001,Synthetic Duplicate Two,F01,confirmed,adult,,false,,,
+G002,Synthetic Bad Guardian,F01,maybe-not-valid,child,G999,banana,,,teleport
+G003,Synthetic Missing Guardian,F02,confirmed,child,G999,false,,,

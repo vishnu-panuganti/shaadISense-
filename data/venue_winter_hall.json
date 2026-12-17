@@ -1,0 +1,55 @@
+{
+  "venue_id": "winter_banquet_hall_v1",
+  "name": "Winter Wedding Banquet Hall",
+  "description": "Fixed top-down winter banquet template. Higher warmth scores indicate tables closer to heaters and away from cold draughts. The primary door is at the front-left of the hall.",
+  "door_position": {
+    "x": -22,
+    "z": -14
+  },
+  "tables": [
+    { "table_id": "T01", "capacity": 9,  "position_x": -18,   "position_z": -12, "warmth_score": 3,  "near_door": true,  "accessible": true },
+    { "table_id": "T02", "capacity": 9,  "position_x": -12.85, "position_z": -12, "warmth_score": 3,  "near_door": true,  "accessible": false },
+    { "table_id": "T03", "capacity": 10, "position_x": -7.7,  "position_z": -12, "warmth_score": 4,  "near_door": false, "accessible": false },
+    { "table_id": "T04", "capacity": 10, "position_x": -2.55, "position_z": -12, "warmth_score": 5,  "near_door": false, "accessible": true },
+    { "table_id": "T05", "capacity": 10, "position_x": 2.55,  "position_z": -12, "warmth_score": 5,  "near_door": false, "accessible": false },
+    { "table_id": "T06", "capacity": 10, "position_x": 7.7,   "position_z": -12, "warmth_score": 4,  "near_door": false, "accessible": false },
+    { "table_id": "T07", "capacity": 9,  "position_x": 12.85, "position_z": -12, "warmth_score": 4,  "near_door": false, "accessible": false },
+    { "table_id": "T08", "capacity": 9,  "position_x": 18,    "position_z": -12, "warmth_score": 3,  "near_door": false, "accessible": true },
+
+    { "table_id": "T09", "capacity": 9,  "position_x": -18,   "position_z": -6,  "warmth_score": 4,  "near_door": true,  "accessible": true },
+    { "table_id": "T10", "capacity": 9,  "position_x": -12.85, "position_z": -6,  "warmth_score": 4,  "near_door": true,  "accessible": false },
+    { "table_id": "T11", "capacity": 10, "position_x": -7.7,  "position_z": -6,  "warmth_score": 5,  "near_door": false, "accessible": false },
+    { "table_id": "T12", "capacity": 12, "position_x": -2.55, "position_z": -6,  "warmth_score": 6,  "near_door": false, "accessible": true },
+    { "table_id": "T13", "capacity": 12, "position_x": 2.55,  "position_z": -6,  "warmth_score": 6,  "near_door": false, "accessible": false },
+    { "table_id": "T14", "capacity": 10, "position_x": 7.7,   "position_z": -6,  "warmth_score": 5,  "near_door": false, "accessible": false },
+    { "table_id": "T15", "capacity": 9,  "position_x": 12.85, "position_z": -6,  "warmth_score": 5,  "near_door": false, "accessible": false },
+    { "table_id": "T16", "capacity": 9,  "position_x": 18,    "position_z": -6,  "warmth_score": 4,  "near_door": false, "accessible": true },
+
+    { "table_id": "T17", "capacity": 10, "position_x": -18,   "position_z": 0,   "warmth_score": 6,  "near_door": false, "accessible": true },
+    { "table_id": "T18", "capacity": 10, "position_x": -12.85, "position_z": 0,  "warmth_score": 6,  "near_door": false, "accessible": false },
+    { "table_id": "T19", "capacity": 12, "position_x": -7.7,  "position_z": 0,   "warmth_score": 7,  "near_door": false, "accessible": false },
+    { "table_id": "T20", "capacity": 12, "position_x": -2.55, "position_z": 0,   "warmth_score": 8,  "near_door": false, "accessible": true },
+    { "table_id": "T21", "capacity": 12, "position_x": 2.55,  "position_z": 0,   "warmth_score": 8,  "near_door": false, "accessible": false },
+    { "table_id": "T22", "capacity": 12, "position_x": 7.7,   "position_z": 0,   "warmth_score": 7,  "near_door": false, "accessible": false },
+    { "table_id": "T23", "capacity": 10, "position_x": 12.85, "position_z": 0,   "warmth_score": 6,  "near_door": false, "accessible": false },
+    { "table_id": "T24", "capacity": 10, "position_x": 18,    "position_z": 0,   "warmth_score": 6,  "near_door": false, "accessible": true },
+
+    { "table_id": "T25", "capacity": 10, "position_x": -18,   "position_z": 6,   "warmth_score": 7,  "near_door": false, "accessible": true },
+    { "table_id": "T26", "capacity": 10, "position_x": -12.85, "position_z": 6,  "warmth_score": 7,  "near_door": false, "accessible": false },
+    { "table_id": "T27", "capacity": 12, "position_x": -7.7,  "position_z": 6,   "warmth_score": 8,  "near_door": false, "accessible": false },
+    { "table_id": "T28", "capacity": 12, "position_x": -2.55, "position_z": 6,   "warmth_score": 9,  "near_door": false, "accessible": true },
+    { "table_id": "T29", "capacity": 12, "position_x": 2.55,  "position_z": 6,   "warmth_score": 9,  "near_door": false, "accessible": false },
+    { "table_id": "T30", "capacity": 12, "position_x": 7.7,   "position_z": 6,   "warmth_score": 8,  "near_door": false, "accessible": false },
+    { "table_id": "T31", "capacity": 10, "position_x": 12.85, "position_z": 6,   "warmth_score": 7,  "near_door": false, "accessible": false },
+    { "table_id": "T32", "capacity": 10, "position_x": 18,    "position_z": 6,   "warmth_score": 7,  "near_door": false, "accessible": true },
+
+    { "table_id": "T33", "capacity": 9,  "position_x": -18,   "position_z": 12,  "warmth_score": 8,  "near_door": false, "accessible": true },
+    { "table_id": "T34", "capacity": 9,  "position_x": -12.85, "position_z": 12, "warmth_score": 8,  "near_door": false, "accessible": false },
+    { "table_id": "T35", "capacity": 10, "position_x": -7.7,  "position_z": 12,  "warmth_score": 9,  "near_door": false, "accessible": false },
+    { "table_id": "T36", "capacity": 10, "position_x": -2.55, "position_z": 12,  "warmth_score": 10, "near_door": false, "accessible": true },
+    { "table_id": "T37", "capacity": 10, "position_x": 2.55,  "position_z": 12,  "warmth_score": 10, "near_door": false, "accessible": false },
+    { "table_id": "T38", "capacity": 10, "position_x": 7.7,   "position_z": 12,  "warmth_score": 9,  "near_door": false, "accessible": false },
+    { "table_id": "T39", "capacity": 9,  "position_x": 12.85, "position_z": 12,  "warmth_score": 8,  "near_door": false, "accessible": false },
+    { "table_id": "T40", "capacity": 9,  "position_x": 18,    "position_z": 12,  "warmth_score": 8,  "near_door": false, "accessible": true }
+  ]
+}
