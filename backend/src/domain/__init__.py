@@ -6,6 +6,7 @@ operate on. Optimiser, validator, and manual-move validation must all call into
 """
 
 from .optimizer import AssignmentUnit, OptimizationResult, OptimizerConfig, optimize
+from .reoptimizer import ReoptimizationResult, reoptimize
 from .models import (
     Assignment,
     ConstraintResult,
@@ -34,10 +35,12 @@ __all__ = [
     "PlanContext",
     "ProposedMove",
     "RSVP",
+    "ReoptimizationResult",
     "SoftScoreResult",
     "Table",
     "Venue",
     "ValidationReport",
     "build_context",
     "optimize",
+    "reoptimize",
 ]

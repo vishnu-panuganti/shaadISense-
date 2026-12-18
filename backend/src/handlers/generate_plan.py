@@ -9,25 +9,8 @@ from typing import Any
 
 from adapters.schemas import plan_to_dict, validation_to_dict
 from adapters.storage import PlanStore
-from domain.models import RSVP
 from domain.optimizer import OptimizationResult, OptimizerConfig, optimize
-
-
-def _metrics_from_result(result: OptimizationResult) -> dict[str, Any]:
-    if result.plan is None or result.validation is None:
-        return {}
-    plan = result.plan
-    validation = result.validation
-    return {
-        "confirmedGuests": sum(guest.rsvp is RSVP.CONFIRMED for guest in plan.guests),
-        "assignedGuests": len(plan.assignments),
-        "tablesUsed": len({table_id for table_id in plan.assignments.values() if table_id}),
-        "hardViolations": validation.hard_violation_count,
-        "softScore": validation.soft.score,
-        "guestsMoved": 0,
-        "tablesAffected": 0,
-        "unmetPreferences": list(validation.soft.unmet_preferences),
-    }
+from handlers.metrics import plan_metrics
 
 
 def generate_plan(
@@ -64,7 +47,7 @@ def generate_plan(
         {
             "plan": plan_to_dict(result.plan),
             "validation": validation_to_dict(result.validation),
-            "metrics": _metrics_from_result(result),
+            "metrics": plan_metrics(result.plan, result.validation),
             "explanations": dict(result.explanations),
         }
     )

@@ -31,4 +31,6 @@ def parse_and_store_upload(
     payload = normalization_to_dict(report)
     payload["plan_id"] = plan_id
     payload["raw_csv_uri"] = f"memory://uploads/{plan_id}/{filename}"
+    payload["planId"] = plan_id
+    payload["rawCsvUri"] = payload["raw_csv_uri"]
     return payload

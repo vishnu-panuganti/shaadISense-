@@ -285,6 +285,24 @@ def _candidate_tables(
     return sorted(tables, key=sort_key)
 
 
+# Public wrappers shared with the stability-aware re-optimiser. Keeping these
+# here means initial generation and repair use identical placement semantics.
+def remaining_capacity(table: Table, assignments: Mapping[str, str]) -> int:
+    return _remaining_capacity(table, assignments)
+
+
+def candidate_tables(
+    unit: AssignmentUnit, tables: Sequence[Table], assignments: Mapping[str, str]
+) -> list[Table]:
+    return _candidate_tables(unit, tables, assignments)
+
+
+def check_global_feasibility(
+    guests: Sequence[Guest], tables: Sequence[Table]
+) -> tuple[str | None, Mapping[str, object]]:
+    return _global_feasibility(guests, tables)
+
+
 def _describe_unit_failure(
     unit: AssignmentUnit,
     failures: Sequence[tuple[Table, tuple[ConstraintResult, ...]]],

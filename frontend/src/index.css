@@ -22,4 +22,24 @@ body {
   .badge {
     @apply inline-flex items-center rounded-full bg-cream px-3 py-1 text-xs font-semibold text-rose;
   }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-rose/20 bg-white px-3 py-2 text-sm font-semibold text-ink transition hover:border-rose/60 hover:bg-cream disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  .btn-primary {
+    @apply border-emerald bg-emerald text-white hover:border-emerald hover:bg-emerald/90;
+  }
+
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-slate-600 hover:bg-cream;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-rose/20 bg-white px-3 py-2 text-sm text-ink outline-none focus:border-emerald;
+  }
+
+  .chip {
+    @apply inline-flex items-center rounded-full border border-rose/20 bg-cream px-2 py-0.5 text-[11px] font-semibold text-rose;
+  }
 }
