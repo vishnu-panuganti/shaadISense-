@@ -68,6 +68,23 @@ def test_header_aliases_and_value_aliases_are_supported() -> None:
     assert report.guests[1].guardian_id == "G001"
 
 
+def test_case_variant_duplicates_and_well_formed_table_tokens_are_handled() -> None:
+    csv_text = (
+        "guest_id,name,family_id,rsvp,guest_type,seating_preference\n"
+        "G001,Ravi,F01,confirmed,adult,table:T01\n"
+        "g001,Priya,F01,confirmed,adult,teleport\n"
+    )
+    report = normalize_csv(csv_text)
+
+    assert not report.ok
+    assert any(issue.code == "duplicate_guest_id" for issue in report.errors)
+    assert not any(
+        issue.code == "unsupported_preference"
+        and issue.message.find("table:T01") != -1
+        for issue in report.warnings
+    )
+
+
 def test_self_guardian_is_rejected() -> None:
     csv_text = (
         "guest_id,name,family_id,rsvp,guest_type,guardian_id,accessibility_requirement\n"

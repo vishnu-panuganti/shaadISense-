@@ -9,12 +9,13 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import ceil
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 
 from .models import ConstraintResult, Guest, GuestType, PlanContext, ProposedMove, SoftScoreResult, Table
 
 SUPPORTED_PREFERENCES = {
     "warm",
+    "warm_table",
     "away_from_door",
     "accessible",
     "with_family",
@@ -22,12 +23,17 @@ SUPPORTED_PREFERENCES = {
 }
 
 WEIGHTS = {
-    "elderly_warmth": 30.0,
-    "family_grouping": 25.0,
-    "friend_grouping": 15.0,
-    "warmth_fairness": 15.0,
-    "preference_satisfaction": 15.0,
+    "elderly_warmth": 24.0,
+    "family_grouping": 20.0,
+    "friend_grouping": 12.0,
+    "relationship_proximity": 10.0,
+    "warmth_fairness": 12.0,
+    "preference_satisfaction": 14.0,
+    "stability": 8.0,
 }
+
+# Normalisation note: each subscore is capped to [0, 1] before weights (which
+# sum to 100) are applied, so score = sum(weight_i * subscore_i).
 
 
 def parse_preference_tokens(value: str | None) -> tuple[str, ...]:
@@ -181,26 +187,74 @@ def evaluate_table_capacity(ctx: PlanContext) -> ConstraintResult:
 
 
 def evaluate_accessibility(ctx: PlanContext) -> ConstraintResult:
-    """Wheelchair-required guests must sit at accessible tables."""
+    """Accessible guests require a compatible table with feasible access routes."""
 
     table_map = {table.table_id: table for table in ctx.tables}
     failures: list[Guest] = []
+    route_failures: list[str] = []
     for guest in ctx.confirmed_guests():
         if not guest.accessibility_required:
             continue
         table = table_map.get(ctx.assignments.get(guest.guest_id, ""))
         if table is None or not table.accessible:
             failures.append(guest)
+        elif not table.feasible_for_accessible_guests:
+            route_failures.append(f"{guest.name} ({guest.guest_id}) at {table.table_id}")
 
-    if failures:
-        names = ", ".join(f"{guest.name} ({guest.guest_id})" for guest in failures)
+    if failures or route_failures:
+        parts: list[str] = []
+        if failures:
+            parts.append(
+                "not at accessible tables: "
+                + ", ".join(f"{guest.name} ({guest.guest_id})" for guest in failures)
+            )
+        if route_failures:
+            parts.append("at tables without feasible access routes: " + ", ".join(route_failures))
+        affected = tuple(
+            guest.guest_id for guest in failures
+        ) + tuple(
+            guest.guest_id
+            for guest in ctx.confirmed_guests()
+            if guest.accessibility_required
+            and ctx.assignments.get(guest.guest_id, "") in {
+                item.table_id
+                for item in table_map.values()
+                if not item.feasible_for_accessible_guests
+            }
+        )
         return _violation(
             "accessibility",
-            f"Guests requiring wheelchair access are not at accessible tables: {names}.",
-            affected=tuple(guest.guest_id for guest in failures),
-            details={"failed_guest_ids": tuple(guest.guest_id for guest in failures)},
+            "Accessibility requirements are not satisfied (" + "; ".join(parts) + ").",
+            affected=tuple(dict.fromkeys(affected)),
+            details={
+                "failed_guest_ids": tuple(guest.guest_id for guest in failures),
+                "route_failures": tuple(route_failures),
+            },
         )
-    return _ok("accessibility", "All accessibility requirements are satisfied.")
+    return _ok("accessibility", "All accessibility and route requirements are satisfied.")
+
+
+def evaluate_venue_feasibility(ctx: PlanContext) -> ConstraintResult:
+    """Every occupied table must have a usable emergency route."""
+
+    table_map = {table.table_id: table for table in ctx.tables}
+    blocked = [
+        table_id
+        for table_id in dict.fromkeys(ctx.assignments.values())
+        if table_id and table_id in table_map and not table_map[table_id].emergency_route_access
+    ]
+    if blocked:
+        return _violation(
+            "venue_feasibility",
+            f"Occupied tables lack a feasible emergency route: {', '.join(sorted(blocked))}.",
+            affected=tuple(
+                guest_id
+                for guest_id, table_id in ctx.assignments.items()
+                if table_id in blocked
+            ),
+            details={"blocked_table_ids": tuple(blocked)},
+        )
+    return _ok("venue_feasibility", "All occupied tables have feasible emergency routes.")
 
 
 def evaluate_keep_apart(ctx: PlanContext) -> ConstraintResult:
@@ -299,6 +353,7 @@ HARD_CONSTRAINTS: tuple[Callable[[PlanContext], ConstraintResult], ...] = (
     evaluate_rsvp_eligibility,
     evaluate_table_capacity,
     evaluate_accessibility,
+    evaluate_venue_feasibility,
     evaluate_keep_apart,
     evaluate_child_guardian,
 )
@@ -319,6 +374,7 @@ PARTIAL_HARD_CONSTRAINTS: tuple[Callable[[PlanContext], ConstraintResult], ...] 
     evaluate_rsvp_eligibility,
     evaluate_table_capacity,
     evaluate_accessibility,
+    evaluate_venue_feasibility,
     evaluate_keep_apart,
     evaluate_child_guardian,
 )
@@ -399,7 +455,9 @@ def _score_group_cohesion(
 
 def _score_warmth_fairness(ctx: PlanContext) -> tuple[float, tuple[str, ...]]:
     confirmed = ctx.confirmed_guests()
-    table_ids = {table.table_id for table in ctx.tables}
+    table_ids = {
+        table.table_id for table in ctx.tables if table.emergency_route_access
+    }
     used = {table_id for table_id in ctx.assignments.values() if table_id in table_ids}
     if not used:
         return 1.0, ()
@@ -435,7 +493,7 @@ def _preference_is_satisfied(
     table_map = {candidate.table_id: candidate for candidate in ctx.tables}
     assigned_table = table
 
-    if token == "warm":
+    if token in {"warm", "warm_table"}:
         return bool(assigned_table and assigned_table.warmth_score >= 7 and not assigned_table.near_door)
     if token == "away_from_door":
         return bool(assigned_table and not assigned_table.near_door)
@@ -500,8 +558,56 @@ def _score_preferences(ctx: PlanContext) -> tuple[float, tuple[str, ...]]:
     return (satisfied / total if total else 1.0), tuple(unmet)
 
 
-def score_soft_preferences(ctx: PlanContext) -> SoftScoreResult:
-    """Score soft preferences on a 0-100 scale without mutating the plan."""
+def _score_relationship_proximity(ctx: PlanContext) -> tuple[float, tuple[str, ...]]:
+    """Fraction of family "with_family"/friend "with_friends" tokens upheld."""
+
+    satisfied = 0
+    total = 0
+    unmet: list[str] = []
+    for guest in ctx.confirmed_guests():
+        for token in parse_preference_tokens(guest.seating_preference):
+            if token not in {"with_family", "with_friends"}:
+                continue
+            total += 1
+            if is_preference_satisfied(ctx, guest, token):
+                satisfied += 1
+            else:
+                unmet.append(f"{guest.name}: '{token}' relationship proximity was not satisfied")
+    return (satisfied / total if total else 1.0), tuple(unmet)
+
+
+def _score_stability(
+    ctx: PlanContext, previous_assignments: Mapping[str, str] | None = None
+) -> tuple[float, tuple[str, ...]]:
+    """Fraction of previously seated confirmed guests who keep their table."""
+
+    if not previous_assignments:
+        return 1.0, ()
+    retained = 0
+    total = 0
+    unmet: list[str] = []
+    for guest in ctx.confirmed_guests():
+        old_table = previous_assignments.get(guest.guest_id)
+        if not old_table:
+            continue
+        total += 1
+        if ctx.assignments.get(guest.guest_id) == old_table:
+            retained += 1
+        else:
+            unmet.append(f"{guest.name} moved from {old_table}")
+    return (retained / total if total else 1.0), tuple(unmet)
+
+
+def score_soft_preferences(
+    ctx: PlanContext, previous_assignments: Mapping[str, str] | None = None
+) -> SoftScoreResult:
+    """Score soft preferences on a normalised 0-100 scale.
+
+    Formula: ``score = sum_i(weight_i * subscore_i)`` where every subscore is in
+    ``[0, 1]`` and the weights sum to 100. Preference-satisfaction and cohesion scores
+    are ratios of satisfied units to applicable units, so satisfaction is
+    directly measurable and comparable between plans.
+    """
 
     family_score, family_unmet = _score_group_cohesion(
         ctx, attribute="family_id", label="Family"
@@ -512,18 +618,28 @@ def score_soft_preferences(ctx: PlanContext) -> SoftScoreResult:
     warmth_score, warmth_unmet = _score_elderly_warmth(ctx)
     fairness_score, fairness_unmet = _score_warmth_fairness(ctx)
     preference_score, preference_unmet = _score_preferences(ctx)
+    relationship_score, relationship_unmet = _score_relationship_proximity(ctx)
+    stability_score, stability_unmet = _score_stability(ctx, previous_assignments)
 
     subscores = {
         "elderly_warmth": round(warmth_score, 4),
         "family_grouping": round(family_score, 4),
         "friend_grouping": round(friend_score, 4),
+        "relationship_proximity": round(relationship_score, 4),
         "warmth_fairness": round(fairness_score, 4),
         "preference_satisfaction": round(preference_score, 4),
+        "stability": round(stability_score, 4),
     }
     weighted = sum(WEIGHTS[key] * subscores[key] for key in WEIGHTS)
     unmet = tuple(
         dict.fromkeys(
-            warmth_unmet + family_unmet + friend_unmet + fairness_unmet + preference_unmet
+            warmth_unmet
+            + family_unmet
+            + friend_unmet
+            + fairness_unmet
+            + preference_unmet
+            + relationship_unmet
+            + stability_unmet
         )
     )
     return SoftScoreResult(

@@ -338,8 +338,16 @@ def _fallback_plan(
     updated_guests: Sequence[Guest],
     tables: Sequence[Table],
     config: OptimizerConfig,
+    *,
+    previous_assignments: Mapping[str, str] | None = None,
 ) -> tuple[OptimizationResult, Plan] | None:
-    result = optimize(updated_guests, tables, plan_id=old_plan.plan_id, config=config)
+    result = optimize(
+        updated_guests,
+        tables,
+        plan_id=old_plan.plan_id,
+        config=config,
+        previous_assignments=previous_assignments,
+    )
     if not result.success or result.plan is None:
         return None
     plan = replace(
@@ -360,6 +368,11 @@ def reoptimize(
     """Repair an existing plan after RSVP/guest changes with minimal movement."""
 
     config = config or OptimizerConfig(local_search_time_budget_seconds=0.5)
+    config = replace(
+        config,
+        stability_weight=max(config.stability_weight, 100.0),
+        local_search_time_budget_seconds=min(config.local_search_time_budget_seconds, 0.5),
+    )
     table_tuple = tuple(tables if tables is not None else old_plan.tables)
     updated_tuple = tuple(updated_guests)
     before_report = validate_plan(old_plan.to_context())
@@ -398,7 +411,13 @@ def reoptimize(
         units, base_guests, table_tuple, assignments, added_ids
     )
     if placement_error:
-        fallback = _fallback_plan(old_plan, updated_tuple, table_tuple, config)
+        fallback = _fallback_plan(
+            old_plan,
+            updated_tuple,
+            table_tuple,
+            config,
+            previous_assignments=old_plan.assignments,
+        )
         if fallback is None:
             return ReoptimizationResult(
                 success=False,
@@ -426,7 +445,13 @@ def reoptimize(
     candidate_ctx = build_context(updated_tuple, table_tuple, assignments)
     repaired_ctx = _repair_hard_violations(candidate_ctx, table_tuple)
     if repaired_ctx is None:
-        fallback = _fallback_plan(old_plan, updated_tuple, table_tuple, config)
+        fallback = _fallback_plan(
+            old_plan,
+            updated_tuple,
+            table_tuple,
+            config,
+            previous_assignments=old_plan.assignments,
+        )
         if fallback is None:
             return ReoptimizationResult(
                 success=False,
@@ -465,7 +490,13 @@ def reoptimize(
     )
     final_report = validate_plan(improved_ctx)
     if not final_report.valid:
-        fallback = _fallback_plan(old_plan, updated_tuple, table_tuple, config)
+        fallback = _fallback_plan(
+            old_plan,
+            updated_tuple,
+            table_tuple,
+            config,
+            previous_assignments=old_plan.assignments,
+        )
         if fallback is None:
             return ReoptimizationResult(
                 success=False,
@@ -548,6 +579,12 @@ def _build_result(
         if table_id:
             tables_affected.add(table_id)
 
+    report = replace(
+        report,
+        soft=score_soft_preferences(
+            new_plan.to_context(), previous_assignments=old_plan.assignments
+        ),
+    )
     stats: dict[str, object] = {
         **dict(details),
         "added": len(added_ids),

@@ -18,3 +18,9 @@ def test_venue_template_has_forty_well_formed_tables(venue) -> None:
     assert any(table.warmth_score == 10 for table in venue.tables)
     assert all(0 <= table.warmth_score <= 10 for table in venue.tables)
     assert all(table.capacity > 0 for table in venue.tables)
+    assert all(table.accessible_route == table.accessible for table in venue.tables)
+    assert all(table.emergency_route_access for table in venue.tables)
+    assert all(
+        not table.accessible or table.feasible_for_accessible_guests
+        for table in venue.tables
+    )

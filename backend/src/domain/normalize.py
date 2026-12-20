@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import csv
 import io
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from typing import Iterable, Mapping
 
 from .constraints import SUPPORTED_PREFERENCES, parse_preference_tokens
@@ -33,6 +34,8 @@ HEADER_ALIASES = {
     "guardian id": "guardian_id",
     "accessibility": "accessibility_requirement",
     "wheelchair": "accessibility_requirement",
+    "accessibility required": "accessibility_requirement",
+    "wheelchair_required": "accessibility_requirement",
     "accessibility requirement": "accessibility_requirement",
     "friend": "friend_group",
     "friend group": "friend_group",
@@ -283,14 +286,18 @@ def normalize_rows(
                 message="guest_id is required.",
             )
             continue
-        if guest_id in row_numbers:
+        duplicate_key = next(
+            (key for key in row_numbers if key.casefold() == guest_id.casefold()), None
+        )
+        if duplicate_key is not None:
             _issue(
                 all_issues,
                 row=index,
                 column="guest_id",
                 code="duplicate_guest_id",
                 message=(
-                    f"Duplicate guest_id '{guest_id}' (first seen on row {row_numbers[guest_id]})."
+                    f"Duplicate guest_id '{guest_id}' "
+                    f"(first seen on row {row_numbers[duplicate_key]})."
                 ),
             )
             continue
@@ -327,7 +334,8 @@ def normalize_rows(
         preference = row.get("seating_preference", "") or None
         if preference:
             for token in parse_preference_tokens(preference):
-                if token not in SUPPORTED_PREFERENCES and not token.startswith("table:"):
+                is_table_token = bool(re.fullmatch(r"table:[A-Za-z0-9_-]+", token))
+                if token not in SUPPORTED_PREFERENCES and not is_table_token:
                     _issue(
                         all_issues,
                         row=index,
@@ -378,6 +386,7 @@ def normalize_rows(
                 code="self_guardian",
                 message=f"Guest '{guest.guest_id}' cannot be their own guardian.",
             )
+            guests[guests.index(guest)] = replace(guest, guardian_id=None)
             continue
         guardian = guest_map.get(guest.guardian_id)
         if guardian is None:

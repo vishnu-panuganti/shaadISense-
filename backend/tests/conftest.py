@@ -57,6 +57,8 @@ def make_table(
     accessible: bool = False,
     position_x: float = 0,
     position_z: float = 0,
+    accessible_route: bool = True,
+    emergency_route_access: bool = True,
 ) -> Table:
     return Table(
         table_id=table_id,
@@ -66,4 +68,6 @@ def make_table(
         warmth_score=warmth_score,
         near_door=near_door,
         accessible=accessible,
+        accessible_route=accessible_route,
+        emergency_route_access=emergency_route_access,
     )

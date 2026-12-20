@@ -30,6 +30,8 @@ def test_optimizer_generates_valid_plan_for_400_guest_dataset(sample_csv: str, v
     assert result.soft_score is not None
     assert 0 < result.soft_score.score <= 100
     assert result.explanations
+    assert result.stats["solver"] == "cp-sat"
+    assert result.stats["solverStatus"] in {"OPTIMAL", "FEASIBLE"}
 
 
 def test_plan_respects_relationships_accessibility_and_rsvp(sample_csv: str, venue) -> None:

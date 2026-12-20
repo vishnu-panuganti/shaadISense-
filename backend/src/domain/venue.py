@@ -32,20 +32,37 @@ def parse_venue(payload: Mapping[str, Any]) -> Venue:
 
     tables: list[Table] = []
     seen: set[str] = set()
+    positions: dict[tuple[float, float], str] = {}
     for raw in raw_tables:
         table_id = str(raw["table_id"]).strip()
         if table_id in seen:
             raise ValueError(f"duplicate table_id in venue: {table_id}")
         seen.add(table_id)
+        position = (float(raw["position_x"]), float(raw["position_z"]))
+        if position in positions:
+            raise ValueError(
+                f"tables {positions[position]} and {table_id} share position {position}"
+            )
+        positions[position] = table_id
         tables.append(
             Table(
                 table_id=table_id,
                 capacity=int(raw["capacity"]),
-                position_x=float(raw["position_x"]),
-                position_z=float(raw["position_z"]),
+                position_x=position[0],
+                position_z=position[1],
                 warmth_score=int(raw["warmth_score"]),
                 near_door=_as_bool(raw["near_door"], field="near_door", table_id=table_id),
                 accessible=_as_bool(raw["accessible"], field="accessible", table_id=table_id),
+                accessible_route=_as_bool(
+                    raw.get("accessible_route", True),
+                    field="accessible_route",
+                    table_id=table_id,
+                ),
+                emergency_route_access=_as_bool(
+                    raw.get("emergency_route_access", True),
+                    field="emergency_route_access",
+                    table_id=table_id,
+                ),
             )
         )
 

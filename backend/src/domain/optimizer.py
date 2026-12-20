@@ -7,12 +7,13 @@ is checked with the shared constraint evaluators in `constraints.py`.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from time import monotonic
 from typing import Iterable, Mapping, Sequence
 
 from .constraints import (
     hard_violations,
+    parse_preference_tokens,
     score_soft_preferences,
     validate_move,
     validate_partial,
@@ -74,6 +75,11 @@ class OptimizerConfig:
     max_iterations: int = 10000
     min_score_improvement: float = 0.01
     enable_local_search: bool = True
+    solver_time_limit_seconds: float = 8.0
+    solver_workers: int = 8
+    stability_weight: float = 0.0
+    use_cpsat: bool = True
+    use_soft_objective: bool = False
 
 
 @dataclass
@@ -432,12 +438,250 @@ def _local_search(
     return best_ctx, best_score
 
 
+def _preference_points(
+    guest: Guest,
+    table: Table,
+    assignments: Mapping[str, str],
+    guest_map: Mapping[str, Guest],
+) -> int:
+    """Translate normalized soft preferences into CP-SAT objective points."""
+    points = 0
+    tokens = parse_preference_tokens(guest.seating_preference)
+    if guest.guest_type is GuestType.ELDERLY:
+        points += table.warmth_score * 3
+        if not table.near_door:
+            points += 5
+    else:
+        points += max(0, table.warmth_score - 4)
+        if table.near_door:
+            points -= 3
+    if "warm_table" in tokens:
+        points += table.warmth_score * 2
+    if "away_from_door" in tokens and not table.near_door:
+        points += 8
+    if "accessible" in tokens and table.accessible:
+        points += 8
+    for token in tokens:
+        if token.startswith("table:") and token == f"table:{table.table_id.lower()}":
+            points += 30
+    for other_id, other_table in assignments.items():
+        if other_table != table.table_id or other_id == guest.guest_id:
+            continue
+        other = guest_map.get(other_id)
+        if other is None:
+            continue
+        if other.family_id == guest.family_id:
+            points += 2
+        if guest.friend_group and other.friend_group == guest.friend_group:
+            points += 2
+    return points
+
+
+def _solve_with_cpsat(
+    guests: Sequence[Guest],
+    tables: Sequence[Table],
+    *,
+    config: OptimizerConfig,
+    previous_assignments: Mapping[str, str] | None = None,
+    hints: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str] | None, Mapping[str, object], str | None]:
+    try:
+        from ortools.sat.python import cp_model
+    except Exception as exc:  # pragma: no cover - environment dependent
+        return None, {"solver": "cp-sat", "solverAvailable": False, "solverError": str(exc)}, "OR-Tools CP-SAT is unavailable"
+
+    confirmed = [g for g in guests if g.requires_seat]
+    guest_ids = [g.guest_id for g in confirmed]
+    table_ids = [t.table_id for t in tables]
+    guest_map = {g.guest_id: g for g in confirmed}
+    table_map = {t.table_id: t for t in tables}
+    previous_assignments = dict(previous_assignments or {})
+
+    model = cp_model.CpModel()
+    x: dict[tuple[str, str], object] = {}
+    for gid in guest_ids:
+        guest = guest_map[gid]
+        for tid in table_ids:
+            table = table_map[tid]
+            if guest.accessibility_required and not table.feasible_for_accessible_guests:
+                continue
+            x[(gid, tid)] = model.NewBoolVar(f"x_{gid}_{tid}")
+
+    if hints:
+        for gid in guest_ids:
+            old_tid = hints.get(gid)
+            for tid in table_ids:
+                var = x.get((gid, tid))
+                if var is not None:
+                    model.AddHint(var, 1 if tid == old_tid else 0)
+
+    for gid in guest_ids:
+        vars_for_guest = [x[(gid, tid)] for tid in table_ids if (gid, tid) in x]
+        if not vars_for_guest:
+            return None, {"solver": "cp-sat", "solverAvailable": True, "solverStatus": "INFEASIBLE", "reason": "no_eligible_table"}, (
+                f"No valid seating arrangement exists: guest {guest_map[gid].name} ({gid}) has no eligible table."
+            )
+        model.Add(sum(vars_for_guest) == 1)
+
+    for tid in table_ids:
+        model.Add(sum(x[(gid, tid)] for gid in guest_ids if (gid, tid) in x) <= table_map[tid].capacity)
+
+    for guest in confirmed:
+        if guest.is_child_with_guardian and guest.guardian_id in guest_map:
+            for tid in table_ids:
+                child_var = x.get((guest.guest_id, tid))
+                guardian_var = x.get((guest.guardian_id, tid))
+                if child_var is None and guardian_var is None:
+                    continue
+                if child_var is None or guardian_var is None:
+                    if child_var is not None:
+                        model.Add(child_var == 0)
+                    if guardian_var is not None:
+                        model.Add(guardian_var == 0)
+                    continue
+                model.Add(child_var == guardian_var)
+
+    keep_apart: dict[str, list[str]] = defaultdict(list)
+    for guest in confirmed:
+        if guest.keep_apart_group:
+            keep_apart[guest.keep_apart_group].append(guest.guest_id)
+    for members in keep_apart.values():
+        if len(members) < 2:
+            continue
+        for tid in table_ids:
+            vars_in_table = [x[(gid, tid)] for gid in members if (gid, tid) in x]
+            if len(vars_in_table) > 1:
+                model.Add(sum(vars_in_table) <= 1)
+
+    objective_terms = []
+    for (gid, tid), var in x.items():
+        points = _preference_points(guest_map[gid], table_map[tid], previous_assignments, guest_map)
+        if points:
+            objective_terms.append(points * var)
+
+    def add_cohesion_bonus(members: list[str], bonus: int, prefix: str) -> None:
+        """Reward the largest co-located subgroup without quadratic pair vars."""
+
+        if len(members) < 2:
+            return
+        counts = []
+        for tid in table_ids:
+            present = [x[(gid, tid)] for gid in members if (gid, tid) in x]
+            if present:
+                counts.append(sum(present))
+        if not counts:
+            return
+        largest = model.NewIntVar(1, len(members), f"{prefix}_largest")
+        model.AddMaxEquality(largest, counts)
+        objective_terms.append(bonus * largest)
+
+    families: dict[str, list[str]] = defaultdict(list)
+    friends: dict[str, list[str]] = defaultdict(list)
+    for guest in confirmed:
+        families[guest.family_id].append(guest.guest_id)
+        if guest.friend_group:
+            friends[guest.friend_group].append(guest.guest_id)
+    for key, members in families.items():
+        add_cohesion_bonus(members, 4, f"fam_{key}")
+    for key, members in friends.items():
+        add_cohesion_bonus(members, 2, f"fr_{key}")
+
+    if previous_assignments and config.stability_weight > 0:
+        stay_bonus = int(config.stability_weight)
+        for gid, old_tid in previous_assignments.items():
+            var = x.get((gid, old_tid))
+            if var is not None:
+                objective_terms.append(stay_bonus * var)
+
+    # A feasibility-first model is used so CP-SAT always commits a hard-valid
+    # assignment within the time budget. Soft preferences are then improved by
+    # the shared local-search objective below.
+    if objective_terms and config.use_soft_objective:
+        model.Maximize(sum(objective_terms))
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max(0.1, float(config.solver_time_limit_seconds))
+    solver.parameters.num_search_workers = max(1, int(config.solver_workers))
+    if hints:
+        # Use the deterministic feasible hint as the search anchor. CP-SAT still
+        # verifies every hard constraint before returning the assignment.
+        solver.parameters.fix_variables_to_their_hinted_value = True
+    status = solver.Solve(model)
+    status_name = solver.StatusName(status)
+    details: dict[str, object] = {
+        "solver": "cp-sat",
+        "solverAvailable": True,
+        "solverStatus": status_name,
+        "objectiveValue": solver.ObjectiveValue() if status in (cp_model.OPTIMAL, cp_model.FEASIBLE) else None,
+        "wallTimeSeconds": round(solver.WallTime(), 4),
+    }
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        if status == cp_model.INFEASIBLE:
+            reason = "No valid seating arrangement exists for the confirmed guests under the hard constraints."
+        elif status == cp_model.MODEL_INVALID:
+            reason = "The seating constraint model is invalid."
+        else:
+            reason = f"CP-SAT could not find a feasible seating arrangement ({status_name})."
+        return None, details, reason
+
+    assignments = {
+        gid: tid
+        for gid in guest_ids
+        for tid in table_ids
+        if (gid, tid) in x and solver.BooleanValue(x[(gid, tid)])
+    }
+    return assignments, details, None
+
+
+def _quick_assignments(
+    guests: Sequence[Guest],
+    tables: Sequence[Table],
+    *,
+    previous_assignments: Mapping[str, str] | None = None,
+) -> dict[str, str] | None:
+    """Fast deterministic hard-valid assignment used as a CP-SAT hint/fallback."""
+
+    units = build_assignment_units(guests, tables)
+    ordered = tuple(sorted(units, key=lambda unit: (unit.priority, -unit.size, unit.unit_id)))
+    assignments: dict[str, str] = {}
+    placed_guests: tuple[Guest, ...] = ()
+    pending = list(ordered)
+    while pending:
+        unit = pending.pop(0)
+        for table in _candidate_tables(unit, tables, assignments):
+            if unit.requires_accessible and not table.feasible_for_accessible_guests:
+                continue
+            if _remaining_capacity(table, assignments) < unit.size:
+                continue
+            trial = dict(assignments)
+            for guest in unit.guests:
+                trial[guest.guest_id] = table.table_id
+            trial_ctx = build_context(placed_guests + unit.guests, tables, trial)
+            if any(not result.ok for result in validate_partial(trial_ctx)):
+                continue
+            assignments = trial
+            placed_guests += unit.guests
+            break
+        else:
+            if unit.size > 1 and unit.kind != "guardian_bundle":
+                midpoint = unit.size // 2
+                pending = [
+                    replace(unit, unit_id=f"{unit.unit_id}A", guests=unit.guests[:midpoint]),
+                    replace(unit, unit_id=f"{unit.unit_id}B", guests=unit.guests[midpoint:]),
+                    *pending,
+                ]
+                continue
+            return None
+    return assignments
+
+
 def optimize(
     guests: Iterable[Guest],
     tables: Iterable[Table],
     *,
     plan_id: str = "plan",
     config: OptimizerConfig | None = None,
+    previous_assignments: Mapping[str, str] | None = None,
 ) -> OptimizationResult:
     """Generate a validated seating plan or an explicit infeasibility result."""
 
@@ -454,101 +698,80 @@ def optimize(
             stats=details,
         )
 
-    units = build_assignment_units(guest_tuple, table_tuple)
-    ordered_units = tuple(
-        sorted(units, key=lambda unit: (unit.priority, -unit.size, unit.unit_id))
+    solver_details: Mapping[str, object] = {}
+    chosen_ctx: PlanContext | None = None
+    units_out: tuple[AssignmentUnit, ...] = build_assignment_units(guest_tuple, table_tuple)
+    solver_name = "greedy"
+    cp_reason: str | None = None
+    quick = _quick_assignments(
+        guest_tuple, table_tuple, previous_assignments=previous_assignments
     )
 
-    assignments: dict[str, str] = {}
-    placed_guests: tuple[Guest, ...] = ()
-    pending = list(ordered_units)
-    placed_units: list[AssignmentUnit] = []
-
-    while pending:
-        unit = pending.pop(0)
-        candidates: list[tuple[float, int, str, dict[str, str], tuple[Guest, ...]]] = []
-        failures: list[tuple[Table, tuple[ConstraintResult, ...]]] = []
-
-        for table in _candidate_tables(unit, table_tuple, assignments):
-            if table.accessible is False and unit.requires_accessible:
-                continue
-            if _remaining_capacity(table, assignments) < unit.size:
-                continue
-
-            trial_assignments = dict(assignments)
-            for guest in unit.guests:
-                trial_assignments[guest.guest_id] = table.table_id
-            trial_guests = placed_guests + unit.guests
-            trial_ctx = build_context(trial_guests, table_tuple, trial_assignments)
-
-            partial_violations = tuple(
-                result for result in validate_partial(trial_ctx) if not result.ok
-            )
-            if partial_violations:
-                failures.append((table, partial_violations))
-                continue
-
-            score = score_soft_preferences(trial_ctx).score
-            candidates.append((score, table.warmth_score, table.table_id, trial_assignments, trial_guests))
-
-        if not candidates:
-            # Family grouping is a soft preference. If fragmentation blocks a
-            # splittable unit, split it and retry rather than declaring failure.
-            if unit.size > 1 and unit.kind != "guardian_bundle":
-                midpoint = unit.size // 2
-                left = AssignmentUnit(
-                    unit_id=f"{unit.unit_id}A",
-                    guests=unit.guests[:midpoint],
-                    kind=unit.kind,
-                    priority=unit.priority,
-                )
-                right = AssignmentUnit(
-                    unit_id=f"{unit.unit_id}B",
-                    guests=unit.guests[midpoint:],
-                    kind=unit.kind,
-                    priority=unit.priority,
-                )
-                pending = [left, right, *pending]
-                continue
-
-            failure_reason, failure_details = _describe_unit_failure(
-                unit, failures, table_tuple, assignments
-            )
+    if config.use_cpsat:
+        assignments, solver_details, cp_reason = _solve_with_cpsat(
+            guest_tuple,
+            table_tuple,
+            config=config,
+            previous_assignments=previous_assignments,
+            hints=quick,
+        )
+        if assignments is not None:
+            chosen_ctx = build_context(guest_tuple, table_tuple, assignments)
+            solver_name = "cp-sat"
+        elif solver_details.get("solverStatus") == "INFEASIBLE":
             return OptimizationResult(
                 success=False,
-                infeasibility_reason=failure_reason,
-                infeasibility_details=failure_details,
-                units=tuple([*placed_units, unit]),
-                stats={**details, "placed_guests": len(placed_guests)},
+                infeasibility_reason=cp_reason,
+                infeasibility_details=solver_details,
+                stats={**details, **dict(solver_details)},
             )
 
-        candidates.sort(key=lambda candidate: (-candidate[0], -candidate[1], candidate[2]))
-        _, _, _, assignments, placed_guests = candidates[0]
-        placed_units.append(unit)
+    if chosen_ctx is None:
+        if quick is None:
+            return OptimizationResult(
+                success=False,
+                infeasibility_reason="No valid seating arrangement exists under the hard constraints.",
+                infeasibility_details=dict(solver_details),
+                units=units_out,
+                stats={**details, **dict(solver_details)},
+            )
+        chosen_ctx = build_context(guest_tuple, table_tuple, quick)
+        solver_name = "greedy"
 
-    assigned_ctx = build_context(guest_tuple, table_tuple, assignments)
-    validation_before_search = validate_plan(assigned_ctx)
-
+    validation_before_search = validate_plan(chosen_ctx)
     if not validation_before_search.valid:
         return OptimizationResult(
             success=False,
-            plan=None,
             validation=validation_before_search,
             soft_score=validation_before_search.soft,
             violations=validation_before_search.violations,
             infeasibility_reason=(
-                "No valid seating arrangement exists: greedy allocation produced hard "
-                "constraint violations: "
+                "Solver output failed independent hard constraint validation: "
                 + "; ".join(violation.message for violation in validation_before_search.violations)
             ),
-            units=tuple(placed_units),
-            stats=details,
+            units=units_out,
+            stats={**details, **dict(solver_details), "solver": solver_name},
         )
 
-    improved_ctx, improved_score = _local_search(assigned_ctx, config)
+    improved_ctx, improved_score = _local_search(chosen_ctx, config)
     validation = validate_plan(improved_ctx)
-    soft_score = validation.soft
+    if not validation.valid:
+        return OptimizationResult(
+            success=False,
+            validation=validation,
+            soft_score=validation.soft,
+            violations=validation.violations,
+            infeasibility_reason="Solver output failed independent hard constraint validation.",
+            units=units_out,
+            stats={**details, **dict(solver_details), "solver": solver_name},
+        )
+
     explanations = build_explanations(improved_ctx)
+    moved_guests = 0
+    if previous_assignments:
+        for guest_id, table_id in improved_ctx.assignments.items():
+            if previous_assignments.get(guest_id) and previous_assignments.get(guest_id) != table_id:
+                moved_guests += 1
 
     plan = Plan(
         plan_id=plan_id,
@@ -561,23 +784,25 @@ def optimize(
 
     stats: dict[str, object] = {
         **details,
+        **dict(solver_details),
+        "solver": solver_name,
         "assigned_guests": len(improved_ctx.assignments),
         "tables_used": len(
             {table_id for table_id in improved_ctx.assignments.values() if table_id}
         ),
-        "units": len(placed_units),
+        "units": len(units_out),
         "score_before_local_search": validation_before_search.soft.score,
         "score_after_local_search": improved_score,
+        "stability_moved_guests": moved_guests,
     }
 
     return OptimizationResult(
         success=True,
         plan=plan,
         validation=validation,
-        soft_score=soft_score,
+        soft_score=validation.soft,
         explanations=explanations,
         violations=validation.violations,
-        units=tuple(placed_units),
+        units=units_out,
         stats=stats,
     )
-

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from conftest import make_guest, make_table
 from domain.constraints import (
+    score_soft_preferences,
     validate_hard,
     validate_move,
     validate_proposed_assignment,
@@ -58,7 +59,7 @@ def test_valid_context_passes_every_hard_rule() -> None:
     results = validate_hard(ctx)
 
     assert all(result.ok for result in results), [result.message for result in results if not result.ok]
-    assert len(results) == 7
+    assert len(results) == 8
 
 
 def test_soft_score_is_weighted_and_explainable() -> None:
@@ -66,10 +67,12 @@ def test_soft_score_is_weighted_and_explainable() -> None:
 
     assert report.valid
     assert report.hard_violation_count == 0
-    assert report.soft.score == 97.0
+    assert report.soft.score == 97.6
     assert report.soft.subscores["elderly_warmth"] == 0.9
     assert report.soft.subscores["family_grouping"] == 1.0
     assert report.soft.subscores["preference_satisfaction"] == 1.0
+    assert report.soft.subscores["stability"] == 1.0
+    assert report.soft.subscores["relationship_proximity"] == 1.0
     assert report.soft.unmet_preferences == ()
 
 
@@ -96,7 +99,7 @@ def test_accessibility_violation() -> None:
     result = codes(validate_hard(with_assignments(ctx, {"G1": "T02"})))["accessibility"]
 
     assert not result.ok
-    assert "wheelchair" in result.message.lower()
+    assert "accessible" in result.message.lower()
     assert "G1" in result.affected
 
 
@@ -116,6 +119,32 @@ def test_child_guardian_violation() -> None:
     assert not result.ok
     assert "guardian" in result.message.lower()
     assert "G3" in result.affected
+
+
+def test_venue_feasibility_rejects_blocked_emergency_route() -> None:
+    ctx = small_context()
+    tables = (
+        make_table("T01", capacity=4, warmth_score=9, accessible=True),
+        make_table("T02", capacity=2, warmth_score=3, near_door=True),
+        make_table(
+            "T03", capacity=1, warmth_score=8, accessible=True, emergency_route_access=False
+        ),
+    )
+    blocked = build_context(ctx.guests, tables, ctx.assignments)
+    result = codes(validate_hard(blocked))["venue_feasibility"]
+
+    assert not result.ok
+    assert "T03" in result.message
+    assert "G4" in result.affected
+
+
+def test_stability_subscore_measures_unchanged_assignments() -> None:
+    ctx = small_context()
+    previous = {"G1": "T02", "G2": "T01", "G3": "T01", "G4": "T03"}
+    result = score_soft_preferences(ctx, previous_assignments=previous)
+
+    assert result.subscores["stability"] == 0.75
+    assert 0.0 <= result.score <= result.max_score
 
 
 def test_rsvp_eligibility_violation() -> None:

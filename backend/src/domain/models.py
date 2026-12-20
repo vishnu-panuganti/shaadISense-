@@ -26,6 +26,8 @@ class Table:
     warmth_score: int
     near_door: bool
     accessible: bool
+    accessible_route: bool = True
+    emergency_route_access: bool = True
 
     def __post_init__(self) -> None:
         if not self.table_id.strip():
@@ -34,6 +36,14 @@ class Table:
             raise ValueError(f"table {self.table_id}: capacity cannot be negative")
         if not 0 <= self.warmth_score <= 10:
             raise ValueError(f"table {self.table_id}: warmth_score must be between 0 and 10")
+        if not isinstance(self.accessible_route, bool) or not isinstance(
+            self.emergency_route_access, bool
+        ):
+            raise ValueError(f"table {self.table_id}: route flags must be boolean")
+
+    @property
+    def feasible_for_accessible_guests(self) -> bool:
+        return self.accessible and self.accessible_route and self.emergency_route_access
 
 
 @dataclass(frozen=True)

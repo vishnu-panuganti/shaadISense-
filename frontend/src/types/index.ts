@@ -22,6 +22,8 @@ export interface Table {
   warmth_score: number
   near_door: boolean
   accessible: boolean
+  accessible_route: boolean
+  emergency_route_access: boolean
 }
 
 export interface VenuePayload {
